@@ -41,6 +41,7 @@ test.describe('Book an Event — Golden Path', () => {
     await page.reload();
     const seatsAfter = await eventDetailPage.getAvailableSeats();
     expect(seatsAfter).toBe(seatsBefore - 1);
+    //ok done
   });
 
 });
