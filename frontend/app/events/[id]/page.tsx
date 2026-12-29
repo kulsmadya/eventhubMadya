@@ -39,9 +39,9 @@ function BookingConfirmation({ booking }: { booking: any }) {
         <Row label="Booking Ref">
           <span className="booking-ref font-mono font-bold text-indigo-600">{booking.data?.bookingRef}</span>
         </Row>
-        <Row label="Customer">{booking.data?.customerName}</Row>
-        <Row label="Tickets">{booking.data?.quantity}</Row>
-        <Row label="Total">{fmt_price(booking.data?.totalPrice)}</Row>
+        <Row label="Customer" testId="booking-customer">{booking.data?.customerName}</Row>
+        <Row label="Tickets" testId="booking-tickets">{booking.data?.quantity}</Row>
+        <Row label="Total" testId="booking-total">{fmt_price(booking.data?.totalPrice)}</Row>
       </div>
 
       <div className="flex flex-col gap-2">
@@ -56,11 +56,11 @@ function BookingConfirmation({ booking }: { booking: any }) {
   );
 }
 
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
+function Row({ label, testId, children }: { label: string; testId?: string; children: React.ReactNode }) {
   return (
     <div className="flex items-center justify-between text-sm">
       <span className="text-gray-500">{label}</span>
-      <span className="font-medium text-gray-900">{children}</span>
+      <span data-testid={testId} className="font-medium text-gray-900">{children}</span>
     </div>
   );
 }

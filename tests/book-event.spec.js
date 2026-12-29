@@ -41,7 +41,8 @@ test.describe('Book an Event — Golden Path', () => {
     const seatsMeta = page.getByText(/^\d+ \/ \d+ seats$/);
     await expect(seatsMeta).toBeVisible();
     const seatsBefore = Number((await seatsMeta.textContent())?.match(/^(\d+)/)?.[1]);
-    expect(Number.isNaN(seatsBefore)).toBe(false);
+    expect(seatsBefore).not.toBeNaN();
+    expect(seatsBefore).toBeGreaterThan(1); // avoid hitting the SOLD OUT / 0-seats edge case below
 
     // -- Step 5: Leave quantity at 1 (default) and fill the customer form --
     await expect(page.locator('#ticket-count')).toHaveText('1');
@@ -50,7 +51,7 @@ test.describe('Book an Event — Golden Path', () => {
     await page.getByPlaceholder('+91 98765 43210').fill('9876543210');
 
     // -- Step 6: Confirm the booking --
-    await page.locator('.confirm-booking-btn').click();
+    await page.locator('#confirm-booking').click();
 
     // -- Step 7: Assert the confirmation card renders with ref, customer, quantity, total --
     await expect(page.getByText('Booking Confirmed')).toBeVisible();
@@ -61,9 +62,17 @@ test.describe('Book an Event — Golden Path', () => {
     expect(bookingRef).toMatch(/^[A-Z0-9]-[A-Z0-9]{6}$/);
     console.log(`Booking confirmed. Ref: ${bookingRef}`);
 
-    await expect(page.locator('span:text-is("Customer") + span')).toHaveText('Test User');
-    await expect(page.locator('span:text-is("Tickets") + span')).toHaveText('1');
-    await expect(page.locator('span:text-is("Total") + span')).toHaveText(/^\$[\d,]+$/);
+    // NOTE: `data-testid` attributes were added to the Customer/Tickets/Total rows in
+    // frontend/app/events/[id]/page.tsx (BookingConfirmation's Row component), but this
+    // suite runs against the hosted site, not local source — fall back to scoping by the
+    // row container (no complex CSS chains) until that change is deployed, then switch to
+    // page.getByTestId('booking-customer' | 'booking-tickets' | 'booking-total').
+    const customerRow = page.locator('div.flex.items-center.justify-between').filter({ hasText: 'Customer' });
+    const ticketsRow   = page.locator('div.flex.items-center.justify-between').filter({ hasText: 'Tickets' });
+    const totalRow     = page.locator('div.flex.items-center.justify-between').filter({ hasText: 'Total' });
+    await expect(customerRow.locator('span').last()).toHaveText('Test User');
+    await expect(ticketsRow.locator('span').last()).toHaveText('1');
+    await expect(totalRow.locator('span').last()).toHaveText(/^\$[\d,]+$/);
 
     // -- Step 8: Assert navigation links on the confirmation card --
     await expect(page.getByRole('link', { name: 'View My Bookings' })).toBeVisible();
