@@ -1,80 +1,50 @@
-# EventHub - Project Conventions for Claude Code
+# CLAUDE.md
 
-## Project Overview
-EventHub is a full-stack event ticket booking platform built for QA training. Users can browse events, book tickets, manage bookings, and create events. Each user operates in an isolated sandbox.
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Tech Stack
-- **Frontend**: Next.js 14 (App Router), React 18, TypeScript, Tailwind CSS, React Query v5
-- **Backend**: Express.js, Prisma ORM, MySQL 8+
-- **Auth**: JWT (7-day expiry), bcryptjs
-- **Testing**: Playwright E2E (Chromium only)
+## Overview
 
-## Project Structure
-```
-eventhub/
-├── frontend/          # Next.js 14 app (port 3000)
-│   ├── app/           # Pages (App Router)
-│   ├── components/    # React components
-│   ├── lib/           # API clients, hooks, providers
-│   └── types/         # TypeScript interfaces
-├── backend/           # Express API (port 3001)
-│   ├── src/
-│   │   ├── routes/        # HTTP endpoints
-│   │   ├── controllers/   # Request handlers
-│   │   ├── services/      # Business logic
-│   │   ├── repositories/  # Data access (Prisma)
-│   │   ├── validators/    # Input validation
-│   │   └── middleware/     # Auth, error handling
-│   └── prisma/            # Schema + seed
-├── tests/             # Playwright E2E tests
-├── .claude/
-│   ├── commands/      # Custom slash commands (agents)
-│   └── docs/          # Skill documents (reference guides)
-└── playwright.config.ts
-```
+EventHub is a full-stack event ticket booking app used for QA/test-automation training: Next.js 14 frontend (`frontend/`, port 3000), Express + Prisma + MySQL backend (`backend/`, port 3001), and a Playwright E2E suite (`tests/`). The root `package.json` only orchestrates; frontend and backend each have their own `package.json` and `node_modules`.
 
-## Architecture Pattern
-Backend follows layered architecture: Routes → Controllers → Services → Repositories → Database
+## Commands
 
-## Commands to Run
 ```bash
-npm run dev          # Start frontend + backend concurrently
-npm run seed         # Seed 10 static events
-npm run test         # Run all Playwright tests
-npm run test:ui      # Playwright with UI mode
-npx playwright test tests/<file>.spec.js --reporter=line  # Run single test
+npm run setup        # install deps in backend/ and frontend/ (root deps: npm install)
+npm run dev          # backend (nodemon) + frontend (next dev) concurrently
+npm run db:push      # prisma db push (non-interactive); `npm run migrate` is interactive
+npm run seed         # seed 10 static events
+npm run build        # build frontend
+npm run lint         # frontend lint
+
+npm test                                                       # all Playwright tests
+npm run test:ui                                                # Playwright UI mode
+npx playwright test tests/<file>.spec.js --reporter=line       # single file
+npx playwright test -g "<test title>"                          # single test by name
+docker compose up --build tests                                # run suite in the Playwright image
 ```
 
-## Testing Conventions
-- Test files go in `tests/` as `<feature-name>.spec.js`
-- Follow guidelines in `.claude/docs/playwright-best-practices.md`
-- Locator priority: data-testid > role > label/placeholder > ID > CSS class
-- No `page.waitForTimeout()` — use `expect().toBeVisible()`
-- Tests must be self-contained (login → action → assert)
-- Use test accounts: `rahulshetty1@gmail.com` / `Magiclife1!`
+Local setup needs `backend/.env` (`DATABASE_URL`, `PORT`, `NODE_ENV`, `CORS_ORIGIN`) and `frontend/.env.local` (`NEXT_PUBLIC_API_URL=http://localhost:3001/api`); see README.md. Swagger UI is at `/api/docs`.
 
-## Key Business Rules
-- Max 6 user-created events (FIFO pruning on overflow)
-- Max 9 bookings per user (FIFO pruning on overflow)
-- Booking ref first character = event title first character (uppercase)
-- Seat count reduces on booking, restores on cancellation
-- Refund eligibility: 1 ticket = eligible, >1 ticket = not eligible (client-side)
-- Cross-user booking access returns "Access Denied"
-- Static events (seeded) are immutable
+## Architecture
 
-## Custom Slash Commands (Agents)
-- `/generate-tests <feature>` — AI Test Automation Engineer: generates Playwright tests
-- `/review-tests <file>` — AI Code Reviewer: reviews test code quality
-- `/create-scenarios <area>` — AI Functional Tester: creates test scenario documents
-- `/test-strategy <scenarios>` — AI Test Architect: assigns tests to optimal pyramid layers
+- **Backend** is plain JavaScript (no TypeScript), layered: `routes → controllers → services → repositories (Prisma)`. Validation lives in `validators/` (express-validator), domain errors in `utils/errors.js` are mapped to HTTP responses by `middleware/errorHandler.js`, and JWT auth is in `middleware/authMiddleware.js`. `app.js` builds the Express app; `server.js` handles DB connect and shutdown. Business rules and transactions (e.g. atomic seat decrement/restore on booking/cancel) belong in services.
+- **Frontend** uses the App Router (`app/`), React Query v5 hooks in `lib/hooks/`, Axios client with interceptors in `lib/api/`, and shared types in `types/index.ts`. Components are a mix of `.jsx` and `.tsx`.
+- **Playwright tests do not run against local servers.** `playwright.config.ts` sets `baseURL` to the hosted `https://eventhub.rahulshettyacademy.com`, Chromium only, `fullyParallel: false`, `retries: 0`. Tests are plain JS (`tests/<feature>.spec.js`), self-contained (log in → act → assert), using the shared test account from existing specs. The Dockerfile copies only `package*.json`, `playwright.config.ts` and `tests/`.
 
-## Skill Documents
-- `.claude/docs/playwright-best-practices.md` — Playwright testing standards
-- `.claude/docs/eventhub-domain.md` — Domain knowledge and business rules
+## Business rules that affect tests
 
-## Code Style
-- Backend: JavaScript with JSDoc, Express patterns
-- Frontend: TypeScript, React hooks, Tailwind utility classes
-- Tests: JavaScript with Playwright test runner
-- Use meaningful variable names, add step comments in tests
-- Keep functions focused and single-responsibility
+- Max 6 user-created events and 9 bookings per user; overflow prunes the oldest (FIFO).
+- Booking ref's first character is the event title's first character, uppercased.
+- Seats decrease on booking and are restored on cancellation.
+- Refund eligibility is client-side: 1 ticket eligible, more than 1 not.
+- Accessing another user's booking returns "Access Denied". Seeded (static) events are immutable.
+
+## Test conventions
+
+- Locator priority: `data-testid` > role > label/placeholder > id > CSS class.
+- No `page.waitForTimeout()`; use web-first assertions (`expect(...).toBeVisible()`).
+- Detailed standards and domain references live in project skills under `.claude/skills/` (`playwright-best-practices`, `eventhub-domain` with api-reference, business-rules, ui-selectors, user-flows), plus workflow skills `generate-tests`, `review-tests`, `create-scenarios`, `test-strategy`. Scenario and strategy docs are in `docs/`.
+
+## CI
+
+`.github/workflows/`: `ci.yml` (PR checks: backend syntax + Prisma validate/format, schema drift over SSH, frontend type-check and build; also reusable via `workflow_call`), `deploy.yml` (runs CI as a gate, then deploys to the production server over SSH with PM2), `playwright.yml` (E2E run on Node 21.7.1). Prisma schema must be pre-formatted (`npx prisma format`) or CI fails.

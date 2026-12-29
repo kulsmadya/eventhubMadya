@@ -1,7 +1,7 @@
 # EventHub — Booking Management Test Scenarios
 
 Generated: 2026-03-06
-Scope: Booking Management (Flow 4 — View, Cancel, Clear, Refund Eligibility)
+Scope: Booking Management (Flow 4 — View, Cancel, Clear, Refund Eligibility); extended 2026-12-29 with Book an Event (Flow 3 — Create a Booking)
 
 ---
 
@@ -268,14 +268,14 @@ Scope: Booking Management (Flow 4 — View, Cancel, Clear, Refund Eligibility)
 
 ---
 
-### TC-202: Cross-user booking cancellation returns 403 via API
+### TC-202: Cross-user booking cancellation is rejected (404) via API
 **Category**: Security
 **Priority**: P0
 **Preconditions**: User A has a booking; User B has a valid JWT
 **Steps**:
 1. Send `DELETE /api/bookings/:userA_booking_id` with User B's JWT
-**Expected Results**: HTTP 403; booking is NOT deleted from the database
-**Business Rule**: `bookingService.cancelBooking` — `booking.userId !== userId` → ForbiddenError
+**Expected Results**: HTTP 404 ("Booking with id X not found"); booking is NOT deleted. (Revised 2026-12-18: `cancelBooking` looks up with `findById(id, userId)`, which already filters by owner, so the 403 branch is unreachable and existence is hidden. Contrast with GET, which returns 403.)
+**Business Rule**: `bookingService.cancelBooking` — owner-scoped lookup returns null → NotFoundError
 **Suggested Layer**: API
 
 ---
@@ -704,3 +704,624 @@ Scope: Booking Management (Flow 4 — View, Cancel, Clear, Refund Eligibility)
 **Expected Results**: `Pagination` component renders with correct `currentPage` and `totalPages`; clicking next page updates URL `?page=N` and loads next page of bookings
 **Business Rule**: Pagination in `BookingsContent` driven by `pagination` from API response
 **Suggested Layer**: E2E / Component
+
+---
+
+## Additions (2026-12-18 review against current code)
+
+### TC-008: Cancel a booking directly from the list card
+**Category**: Happy Path
+**Priority**: P1
+**Preconditions**: User has at least 2 bookings
+**Steps**:
+1. Open `/bookings`
+2. Click cancel on one booking card
+3. Confirm in the dialog
+**Expected Results**: Toast "Booking cancelled successfully"; only that card disappears; user stays on `/bookings` (the detail page redirects instead)
+**Business Rule**: `BookingCard.handleCancel` vs detail page `handleCancel`
+**Suggested Layer**: E2E
+
+---
+
+### TC-009: Booking list is ordered newest first
+**Category**: Happy Path
+**Priority**: P2
+**Preconditions**: User creates bookings A, B, C in order
+**Steps**:
+1. Open `/bookings`
+**Expected Results**: Order is C, B, A
+**Business Rule**: `findAll` orderBy `createdAt desc`
+**Suggested Layer**: E2E / API
+
+---
+
+### TC-110: Failed booking at the 9-booking limit still prunes the oldest booking
+**Category**: Business Rule
+**Priority**: P1
+**Preconditions**: User has exactly 9 bookings
+**Steps**:
+1. Note the oldest booking
+2. POST `/api/bookings` with quantity above available seats
+3. GET `/api/bookings`
+**Expected Results**: Request fails with 400, but the oldest booking may already be deleted because pruning runs BEFORE the event and seat checks in `createBooking`. Correct behaviour: no booking lost on a failed request; log as a defect if it is gone
+**Business Rule**: `createBooking` order: prune → event lookup → seat check
+**Suggested Layer**: API
+
+---
+
+### TC-111: Clear all removes only the current user's bookings
+**Category**: Business Rule
+**Priority**: P0
+**Preconditions**: Users A and B each have bookings
+**Steps**:
+1. As A, `DELETE /api/bookings`
+2. As B, `GET /api/bookings`
+**Expected Results**: A's list is empty; B's bookings are untouched
+**Business Rule**: `deleteAllForUser(userId)` scoping
+**Suggested Layer**: API
+
+---
+
+### TC-112: Bookings list filters by eventId and status
+**Category**: Business Rule
+**Priority**: P2
+**Preconditions**: User has bookings for two events
+**Steps**:
+1. GET `/api/bookings?eventId=<id>`
+2. GET `?status=confirmed`
+3. GET `?status=cancelled`
+**Expected Results**: eventId returns only that event's bookings; confirmed returns all; cancelled returns none (status is always confirmed)
+**Business Rule**: `bookingRepository.findAll` filters
+**Suggested Layer**: API
+
+---
+
+### TC-208: Cross-user GET returns 403 while cross-user DELETE returns 404
+**Category**: Security
+**Priority**: P2
+**Preconditions**: A has a booking; B authenticated
+**Steps**:
+1. B: `GET /api/bookings/:id`
+2. B: `DELETE /api/bookings/:id`
+**Expected Results**: 403 then 404 (documented inconsistency); booking intact
+**Business Rule**: `getBookingById` vs `cancelBooking`
+**Suggested Layer**: API
+
+---
+
+### TC-209: Bookings list never includes another user's bookings
+**Category**: Security
+**Priority**: P1
+**Preconditions**: Two users with bookings
+**Steps**:
+1. As B, `GET /api/bookings`
+2. Try A's ref via `/ref/:ref` as B
+**Expected Results**: List has no A booking; ref lookup returns 403
+**Business Rule**: Rule 2 sandbox isolation
+**Suggested Layer**: API
+
+---
+
+### TC-309: Validation: customerName shorter than 2 characters
+**Category**: Negative
+**Priority**: P1
+**Preconditions**: Authenticated
+**Steps**:
+1. POST `/api/bookings` with `customerName: "A"`
+**Expected Results**: 400 "Validation failed", detail `Customer name must be at least 2 characters`; no booking created
+**Business Rule**: `validateCreateBooking`
+**Suggested Layer**: API
+
+---
+
+### TC-310: Validation: invalid email format
+**Category**: Negative
+**Priority**: P1
+**Preconditions**: Authenticated
+**Steps**:
+1. POST with `customerEmail: "not-an-email"`
+**Expected Results**: 400 `Customer email must be a valid email address`
+**Business Rule**: `validateCreateBooking`
+**Suggested Layer**: API
+
+---
+
+### TC-311: Validation: phone too short or containing letters
+**Category**: Negative
+**Priority**: P1
+**Preconditions**: Authenticated
+**Steps**:
+1. POST with `customerPhone: "12345"`
+2. POST with `"98765abcde"`
+**Expected Results**: Both 400 (min 10 chars; only digits, +, -, spaces, parentheses)
+**Business Rule**: `validateCreateBooking`
+**Suggested Layer**: API
+
+---
+
+### TC-312: Validation: eventId missing, zero or non-numeric
+**Category**: Negative
+**Priority**: P2
+**Preconditions**: Authenticated
+**Steps**:
+1. POST with no eventId, `0`, and `"abc"`
+**Expected Results**: 400 with `Event ID is required` / `must be a positive integer`
+**Business Rule**: `validateCreateBooking`
+**Suggested Layer**: API
+
+---
+
+### TC-313: Validation: quantity non-numeric or decimal
+**Category**: Negative
+**Priority**: P2
+**Preconditions**: Authenticated
+**Steps**:
+1. POST with `quantity: "two"` and `1.5`
+**Expected Results**: 400 `Quantity must be an integer between 1 and 10`
+**Business Rule**: `validateCreateBooking`
+**Suggested Layer**: API
+
+---
+
+### TC-314: GET /api/bookings/:id with a non-numeric id
+**Category**: Negative
+**Priority**: P2
+**Preconditions**: Authenticated
+**Steps**:
+1. GET `/api/bookings/abc`
+**Expected Results**: Controlled 4xx error. A 500 or stack trace is a defect (`Number("abc")` is NaN in `findByIdOnly`)
+**Business Rule**: Input handling in `bookingRepository`
+**Suggested Layer**: API
+
+---
+
+### TC-315: Phone with allowed punctuation is accepted
+**Category**: Negative
+**Priority**: P3
+**Preconditions**: Authenticated
+**Steps**:
+1. POST with `customerPhone: "+91 (98765)-43210"`
+**Expected Results**: 201 created; phone stored as submitted
+**Business Rule**: Phone regex
+**Suggested Layer**: API
+
+---
+
+### TC-409: Pagination beyond the last page
+**Category**: Edge Case
+**Priority**: P2
+**Preconditions**: User has fewer bookings than one page
+**Steps**:
+1. GET `/api/bookings?page=5`
+2. Open `/bookings?page=5`
+**Expected Results**: API returns empty `data` with correct `totalPages`; UI shows "No bookings yet" although bookings exist on page 1 (UX gap)
+**Business Rule**: `BookingsContent` empty-state logic
+**Suggested Layer**: API / E2E
+
+---
+
+### TC-410: Clear all with zero bookings
+**Category**: Edge Case
+**Priority**: P2
+**Preconditions**: User has no bookings
+**Steps**:
+1. `DELETE /api/bookings`
+**Expected Results**: 200 with `deleted: 0`; no error
+**Business Rule**: `clearAllBookings`
+**Suggested Layer**: API
+
+---
+
+### TC-411: Cancelling one of two same-event bookings restores only its seats
+**Category**: Edge Case
+**Priority**: P2
+**Preconditions**: User has two bookings of the same dynamic event
+**Steps**:
+1. Note available seats
+2. Cancel one booking
+**Expected Results**: Available seats rise by exactly that booking's quantity; the other booking is unaffected
+**Business Rule**: Rule 6 computed availability
+**Suggested Layer**: E2E / API
+
+---
+
+### TC-511: Clear all: dismissing the confirm dialog does nothing
+**Category**: UI State
+**Priority**: P1
+**Preconditions**: User has bookings
+**Steps**:
+1. Click "Clear all bookings"
+2. Dismiss the browser confirm
+**Expected Results**: No request sent; bookings remain
+**Business Rule**: `handleClearAll` confirm guard
+**Suggested Layer**: E2E
+
+---
+
+### TC-512: Error state offers Retry
+**Category**: UI State
+**Priority**: P2
+**Preconditions**: Bookings API mocked to fail
+**Steps**:
+1. Open `/bookings`
+2. Remove the mock and click Retry
+**Expected Results**: "Couldn't load bookings" with Retry; list loads after Retry
+**Business Rule**: `isError` branch
+**Suggested Layer**: E2E
+
+---
+
+### TC-513: Cancel failure shows error toast and closes dialog
+**Category**: UI State
+**Priority**: P2
+**Preconditions**: Cancel request mocked to fail
+**Steps**:
+1. Open a booking detail
+2. Cancel and confirm
+**Expected Results**: Error toast; dialog closes; user stays on the detail page
+**Business Rule**: `useCancelBooking` onError
+**Suggested Layer**: E2E
+
+---
+
+# EventHub — Book an Event Test Scenarios
+
+Generated: 2026-12-29
+Scope: Book an Event (Flow 3 — event detail → quantity → customer form → confirm → confirmation card)
+
+## Happy Path
+
+### TC-010: Book an event end-to-end from the events list
+**Category**: Happy Path
+**Priority**: P0
+**Preconditions**: User is logged in; at least one event has `availableSeats > 0`
+**Steps**:
+1. Navigate to `/events`
+2. Click "Book Now" on an event card
+3. On `/events/:id`, leave quantity at 1, fill Full Name, Email, Phone
+4. Click "Confirm Booking"
+**Expected Results**: Confirmation card renders with booking ref (`.booking-ref`), customer name, quantity, and total; "View My Bookings" and "Browse More Events" links appear
+**Business Rule**: Flow 3 — Book an Event
+**Suggested Layer**: E2E
+
+---
+
+### TC-011: Book a static (seeded) event successfully
+**Category**: Happy Path
+**Priority**: P0
+**Preconditions**: User is logged in; a static/featured event (e.g., "Tech Conference Bangalore") has available seats
+**Steps**:
+1. Navigate to the static event's detail page
+2. Fill customer form, quantity = 1
+3. Confirm booking
+**Expected Results**: Booking succeeds; static event itself remains unmodified (immutable), only the user's computed `availableSeats` reflects the new booking
+**Business Rule**: Rule 3 — static events immutable; Rule 6 — per-user computed seats
+**Suggested Layer**: E2E
+
+---
+
+### TC-012: Book own dynamic (user-created) event successfully
+**Category**: Happy Path
+**Priority**: P1
+**Preconditions**: User is logged in and has created a dynamic event with available seats
+**Steps**:
+1. Navigate to the dynamic event's detail page
+2. Fill customer form and confirm booking
+**Expected Results**: Booking succeeds; event's `availableSeats` reflects `totalSeats - sum(user's booking quantities)`
+**Business Rule**: Rule 6 — computed availability for dynamic events
+**Suggested Layer**: E2E
+
+---
+
+### TC-013: Price summary updates live as quantity changes
+**Category**: Happy Path
+**Priority**: P1
+**Preconditions**: User is on an event detail page with price e.g. $299
+**Steps**:
+1. Click "+" to increase quantity from 1 to 3
+2. Observe the price summary box
+**Expected Results**: Line item shows "$299 × 3 tickets = $897"; Total row shows "$897"
+**Business Rule**: Rule 9 — `totalPrice = event.price × quantity`, computed live in `BookingForm`
+**Suggested Layer**: Component / E2E
+
+---
+
+### TC-014: Available seats decrease immediately after booking confirmation
+**Category**: Happy Path
+**Priority**: P0
+**Preconditions**: Event has a known `availableSeats` count (e.g., 5)
+**Steps**:
+1. Book 2 tickets for the event
+2. Re-navigate to the event detail page (or re-fetch via API)
+**Expected Results**: `availableSeats` is now 3; React Query cache for `['events']` is invalidated so the UI reflects the new count without a manual refresh
+**Business Rule**: Rule 1/6 — seat count reduces immediately on booking; `useCreateBooking` invalidates `['events']` and `['bookings']` queries
+**Suggested Layer**: E2E
+
+---
+
+### TC-015: Create booking via API directly (happy path)
+**Category**: Happy Path
+**Priority**: P1
+**Preconditions**: User is authenticated; event exists with available seats
+**Steps**:
+1. Send `POST /api/bookings` with valid `eventId`, `customerName`, `customerEmail`, `customerPhone`, `quantity`
+**Expected Results**: HTTP 201 (or 200) with `data` containing `bookingRef`, `totalPrice = event.price × quantity`, `status: "confirmed"`, nested `event`
+**Business Rule**: `bookingService.createBooking`
+**Suggested Layer**: API
+
+---
+
+## Business Rules
+
+### TC-113: Quantity selector is capped at `min(10, availableSeats)`
+**Category**: Business Rule
+**Priority**: P0
+**Preconditions**: Event has `availableSeats = 4`
+**Steps**:
+1. Open the event detail page
+2. Click "+" repeatedly past 4
+**Expected Results**: Quantity stops incrementing at 4 (not 10); "+" button becomes disabled; helper text reads "(max 4)"
+**Business Rule**: `maxQty = Math.min(10, event.availableSeats)` in `BookingForm`
+**Suggested Layer**: Component / E2E
+
+---
+
+### TC-114: Server recomputes total price — client cannot tamper with it
+**Category**: Business Rule
+**Priority**: P0
+**Preconditions**: User is authenticated; event price is known (e.g., $1499)
+**Steps**:
+1. Send `POST /api/bookings` with a valid `eventId`/`quantity` (no `totalPrice` field accepted by the API, or an arbitrary one if sent)
+**Expected Results**: Stored `totalPrice` always equals `event.price × quantity` as computed server-side in `bookingService.createBooking`; any client-sent `totalPrice` is ignored
+**Business Rule**: Rule 9 — total price always server-computed
+**Suggested Layer**: API
+
+---
+
+### TC-115: Same static event booked by two different users tracks seats independently
+**Category**: Business Rule
+**Priority**: P1
+**Preconditions**: Static event has `availableSeats = 100` in DB; Users A and B both authenticated
+**Steps**:
+1. User A books 2 tickets
+2. User B books 3 tickets for the same static event
+3. Each user re-fetches the event
+**Expected Results**: User A sees `availableSeats = 98` (100 - 2 their own); User B sees `availableSeats = 97` (100 - 3 their own) — each user's view only subtracts their own bookings, not the other's
+**Business Rule**: Rule 6 — per-user computed availability via `withPersonalSeats`/`getBookedQuantitiesForEvents`
+**Suggested Layer**: API
+
+---
+
+### TC-116: Booking exactly the last available seat succeeds and seats become 0
+**Category**: Business Rule
+**Priority**: P0
+**Preconditions**: Event has personal `availableSeats = 1`
+**Steps**:
+1. Book 1 ticket for the event
+2. Re-fetch the event
+**Expected Results**: Booking succeeds; computed `availableSeats` is now 0; UI shows "SOLD OUT"
+**Business Rule**: Rule 6 — seat math; boundary where `personalAvailable === quantity`
+**Suggested Layer**: API / E2E
+
+---
+
+## Security
+
+### TC-210: Booking requires authentication
+**Category**: Security
+**Priority**: P0
+**Preconditions**: No valid JWT
+**Steps**:
+1. Send `POST /api/bookings` without an `Authorization` header
+**Expected Results**: HTTP 401; "Unauthorized"; no booking created
+**Business Rule**: Auth middleware on `/api/bookings` routes
+**Suggested Layer**: API
+
+---
+
+### TC-211: Cannot book another user's private dynamic event
+**Category**: Security
+**Priority**: P0
+**Preconditions**: User A has a dynamic (non-static) event; User B is authenticated with a different account
+**Steps**:
+1. As User B, send `POST /api/bookings` with User A's dynamic `eventId`
+**Expected Results**: HTTP 404 "Event with id X not found" (not 403) — `eventRepository.findById` only matches `isStatic: true OR userId: <requester>`, so another user's private event is indistinguishable from non-existent
+**Business Rule**: Rule 2 — sandbox isolation; `eventRepository.findById` ownership filter
+**Suggested Layer**: API
+
+---
+
+### TC-212: Customer name field does not allow stored XSS
+**Category**: Security
+**Priority**: P1
+**Preconditions**: User is authenticated
+**Steps**:
+1. Book an event with `customerName: "<script>alert(1)</script>"`
+2. View the booking confirmation card and booking detail page
+**Expected Results**: The literal string renders as text (escaped), no script executes; booking is created with the name stored as submitted
+**Business Rule**: React's default escaping; no server-side HTML sanitization observed in `bookingService`/validators beyond length check
+**Suggested Layer**: E2E
+
+---
+
+## Negative / Error
+
+### TC-316: Requesting more seats than available (beyond zero) returns 400 with the real count
+**Category**: Negative
+**Priority**: P0
+**Preconditions**: Event has personal `availableSeats = 3`
+**Steps**:
+1. Send `POST /api/bookings` with `quantity: 5`
+**Expected Results**: HTTP 400; message "Only 3 seat(s) available, but 5 requested"; no booking created, no seats changed
+**Business Rule**: `InsufficientSeatsError` in `bookingService.createBooking`
+**Suggested Layer**: API
+
+---
+
+### TC-317: Sold-out event blocks booking in the UI
+**Category**: Negative
+**Priority**: P0
+**Preconditions**: Event has `availableSeats = 0`
+**Steps**:
+1. Navigate to the sold-out event's detail page
+**Expected Results**: "Available" meta shows "SOLD OUT" in red; Confirm button reads "Sold Out" and is disabled (`disabled={soldOut}`); form cannot be submitted
+**Business Rule**: `soldOut = event.availableSeats === 0` in `BookingForm`
+**Suggested Layer**: Component / E2E
+
+---
+
+### TC-318: Client-side validation blocks submission with empty required fields
+**Category**: Negative
+**Priority**: P1
+**Preconditions**: User is on an event detail page
+**Steps**:
+1. Leave Full Name, Email, and Phone blank
+2. Click "Confirm Booking"
+**Expected Results**: Inline errors appear ("Name must be at least 2 chars", "Enter a valid email", "Enter a valid 10-digit phone"); no API request is sent (`validate()` runs before `createBooking`)
+**Business Rule**: Frontend `validate()` in `BookingForm`
+**Suggested Layer**: E2E / Component
+
+---
+
+### TC-319: Booking an event whose date has already passed is not blocked
+**Category**: Negative
+**Priority**: P2
+**Preconditions**: An event exists (static or dynamic) with `eventDate` in the past
+**Steps**:
+1. Open the past-dated event's detail page
+2. Book a ticket
+**Expected Results**: Booking succeeds with no date-related error — neither `bookingValidator` nor `bookingService.createBooking` checks `eventDate` against "now" (only event *creation* validates a future date); flag this as a gap to confirm with the team, not necessarily a bug for a training sandbox
+**Business Rule**: Absence of a past-event booking guard in `bookingService`/`bookingValidator`
+**Suggested Layer**: API
+
+---
+
+## Edge Cases
+
+### TC-412: Attempting one more ticket than available is blocked client-side
+**Category**: Edge Case
+**Priority**: P1
+**Preconditions**: Event has `availableSeats = 5`
+**Steps**:
+1. Increment quantity to 5
+2. Click "+" once more
+**Expected Results**: Quantity stays at 5; "+" button is disabled (`disabled={form.quantity >= maxQty}`); no way to request 6 via the UI
+**Business Rule**: `maxQty` cap in `BookingForm`
+**Suggested Layer**: Component
+
+---
+
+### TC-413: Bypassing the UI cap via direct API call still gets rejected
+**Category**: Edge Case
+**Priority**: P1
+**Preconditions**: Event has `availableSeats = 5`
+**Steps**:
+1. Send `POST /api/bookings` directly with `quantity: 6` (bypassing the UI's max-5 cap)
+**Expected Results**: HTTP 400 `InsufficientSeatsError` — server-side seat check is independent of the UI cap
+**Business Rule**: `bookingService.createBooking` seat check is authoritative
+**Suggested Layer**: API
+
+---
+
+### TC-414: High-capacity event still caps UI quantity at 10, not `availableSeats`
+**Category**: Edge Case
+**Priority**: P2
+**Preconditions**: Event has `availableSeats = 40000` (e.g., IPL Cricket Finals)
+**Steps**:
+1. Open the event detail page
+2. Click "+" repeatedly
+**Expected Results**: Quantity selector stops incrementing at 10 ("(max 10)"), not 40000 — the global per-booking ceiling of 10 always wins over the seat-based ceiling
+**Business Rule**: `maxQty = Math.min(10, event.availableSeats)`; booking validator enforces `max: 10`
+**Suggested Layer**: Component / API
+
+---
+
+### TC-415: Decrement button is disabled at quantity 1
+**Category**: Edge Case
+**Priority**: P2
+**Preconditions**: User is on an event detail page, quantity defaults to 1
+**Steps**:
+1. Observe the "−" button at the default quantity
+**Expected Results**: "−" button is disabled (`disabled={form.quantity <= 1}`); quantity cannot go below 1
+**Business Rule**: Quantity lower bound in `BookingForm`
+**Suggested Layer**: Component
+
+---
+
+### TC-416: Two near-simultaneous bookings for the last remaining seat — only one succeeds
+**Category**: Edge Case
+**Priority**: P1
+**Preconditions**: Event has personal `availableSeats = 1` (dynamic event, same user issuing both requests to exercise `decrementSeats` on the same-event fallback path, or two different users on a static event)
+**Steps**:
+1. Fire two `POST /api/bookings` requests for `quantity: 1` back-to-back for the same event
+**Expected Results**: Exactly one request succeeds (HTTP 2xx); the other fails with `InsufficientSeatsError` (HTTP 400); final `availableSeats` is 0, never negative
+**Business Rule**: Seat-check race condition boundary in `bookingService.createBooking`
+**Suggested Layer**: API
+
+---
+
+## UI State
+
+### TC-514: Confirm button enters loading state while the booking request is in flight
+**Category**: UI State
+**Priority**: P1
+**Preconditions**: User has filled a valid booking form; network is slow/throttled
+**Steps**:
+1. Click "Confirm Booking"
+2. Observe the button immediately after click
+**Expected Results**: Button shows its loading state (`loading={isPending}`) and is effectively non-interactive until the request resolves
+**Business Rule**: `useCreateBooking` `isPending` wired to `Button`
+**Suggested Layer**: Component / E2E
+
+---
+
+### TC-515: Confirmation card fully replaces the booking form on success
+**Category**: UI State
+**Priority**: P0
+**Preconditions**: User submits a valid booking
+**Steps**:
+1. Submit the booking form
+2. Observe the panel after success
+**Expected Results**: The quantity selector and customer fields are no longer rendered; `BookingConfirmation` (ref, customer, tickets, total, navigation links) replaces them entirely
+**Business Rule**: `confirmed` state gates `BookingForm` vs `BookingConfirmation`
+**Suggested Layer**: Component / E2E
+
+---
+
+### TC-516: Booking error (e.g., insufficient seats) surfaces as a toast, form stays editable
+**Category**: UI State
+**Priority**: P1
+**Preconditions**: Event seats changed to be fewer than the requested quantity between page load and submit (e.g., another tab books them first)
+**Steps**:
+1. Submit the booking form with a quantity no longer available
+**Expected Results**: Error toast shows the server's message (e.g., "Only 0 seat(s) available, but 2 requested"); form remains visible and editable, no confirmation card shown
+**Business Rule**: `onError` callback in `BookingForm.submit`
+**Suggested Layer**: E2E
+
+---
+
+### TC-517: Available-seats badge color reflects urgency thresholds
+**Category**: UI State
+**Priority**: P2
+**Preconditions**: Three events with `availableSeats` values: 0, 8, and 50
+**Steps**:
+1. Open each event's detail page
+2. Observe the "Available" meta item color
+**Expected Results**: 0 → red bold "SOLD OUT"; 8 (≤10) → amber "8 / totalSeats seats"; 50 (>10) → emerald "50 / totalSeats seats"
+**Business Rule**: Conditional class logic in `MetaItem` for `availableSeats`
+**Suggested Layer**: Component
+
+---
+
+### TC-518: Ticket count and price summary stay in sync while adjusting quantity
+**Category**: UI State
+**Priority**: P2
+**Preconditions**: User is on an event detail page
+**Steps**:
+1. Click "+" and "−" several times in sequence
+2. Observe `#ticket-count` and the price summary after each click
+**Expected Results**: `#ticket-count` always matches `form.quantity`; price summary recalculates on every click with no stale value
+**Business Rule**: Controlled state in `BookingForm`
+**Suggested Layer**: Component
+
+---

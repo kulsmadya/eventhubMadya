@@ -10,7 +10,7 @@ export default defineConfig({
 
   use: {
     baseURL: 'https://eventhub.rahulshettyacademy.com',
-    headless: true,
+    headless: false,
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
   },
