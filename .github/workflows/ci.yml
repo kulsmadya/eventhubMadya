@@ -34,11 +34,11 @@ on:
   workflow_call:
     secrets:
       SERVER_HOST:
-        required: true
+        required: false
       SERVER_USER:
-        required: true
+        required: false
       SERVER_SSH_KEY:
-        required: true
+        required: false
 
 # Cancel any in-progress run for the same branch when a new push arrives.
 # This avoids wasting runner minutes on outdated commits.
@@ -168,6 +168,11 @@ jobs:
     name: Schema Drift Check (PR schema vs Production DB)
     runs-on: ubuntu-latest
     needs: backend-checks   # Skip if backend checks fail – saves SSH round-trip
+    env:
+      SERVER_HOST: ${{ secrets.SERVER_HOST }}
+      SERVER_USER: ${{ secrets.SERVER_USER }}
+      SERVER_SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+    if: ${{ env.SERVER_HOST != '' && env.SERVER_USER != '' && env.SERVER_SSH_KEY != '' }}
 
     steps:
       # Checkout is required here so the runner has the PR's prisma/ folder to upload
