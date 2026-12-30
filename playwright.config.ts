@@ -12,7 +12,7 @@ export default defineConfig({
 
   use: {
     baseURL: process.env.BASE_URL || 'https://eventhub.rahulshettyacademy.com',
-    headless: false,
+    headless: true,
     screenshot: 'only-on-failure',
     trace: 'retain-on-failure',
     video: 'retain-on-failure',
